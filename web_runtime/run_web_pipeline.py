@@ -170,10 +170,10 @@ def main() -> int:
             flush=True,
         )
 
-    phase("Repair previous-day antecedent continuity", 4, total, started)
+    phase("Repair exact in-season antecedent window", 4, total, started)
     if args.mode == "full":
         require_full_run_secrets(env)
-        repair = project_root / "backfill_previous_day.py"
+        repair = project_root / "repair_history.py"
         if not repair.exists():
             raise RuntimeError(
                 f"Antecedent repair helper missing: {repair}"

@@ -47,17 +47,22 @@ def run_script(script: Path, runtime_root: Path, env: dict[str, str]) -> None:
         )
 
 
-def run_raw_builder_for_date(runtime_root: Path, target_date) -> None:
-    script = runtime_root / "build_nw_operational_raw_cache_current_v1_1.py"
-    if not script.exists():
-        raise RuntimeError(f"Raw-cache builder missing: {script}")
-
-    spec = importlib.util.spec_from_file_location("nwfloodwatch_backfill_raw_builder", script)
+def historical_component(script: Path, target_date):
+    spec = importlib.util.spec_from_file_location(script.stem, script)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"Unable to import raw-cache builder: {script}")
+        raise RuntimeError(f"Unable to import backfill component: {script}")
 
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # Older IFS cycles can outlive the ECMWF rolling window on its mirrors.
+    if (datetime.now(timezone.utc).date() - target_date).days >= 2:
+        module.ECMWF_SOURCES = ["google", "aws", "ecmwf"]
+    return module
+
+
+def run_raw_builder_for_date(runtime_root: Path, target_date) -> None:
+    script = runtime_root / "build_nw_operational_raw_cache_current_v1_1.py"
+    module = historical_component(script, target_date)
 
     issue_cycle = datetime(
         target_date.year,
@@ -68,10 +73,8 @@ def run_raw_builder_for_date(runtime_root: Path, target_date) -> None:
         tzinfo=timezone.utc,
     )
 
-    # The frozen builder normally locks the latest 00Z cycle.  For a missing
-    # immediately preceding day we override only that discovery function; all
-    # retrieval, feature construction and cache formulas remain unchanged.
-    module.find_latest_00z = lambda: ("ecmwf", issue_cycle)
+    # Select the exact 00Z cycle without changing any feature calculation.
+    module.find_latest_00z = lambda: (module.ECMWF_SOURCES[0], issue_cycle)
 
     print(
         "BACKFILL RAW CACHE | "
@@ -145,7 +148,10 @@ def main() -> int:
             f"BACKFILL PHASE {idx}/{len(FOLLOWUP_COMPONENTS)} | {name}",
             flush=True,
         )
-        run_script(script, runtime_root, env)
+        if name == "repair_nw_operational_raw_cache_surface_v1_1.py":
+            historical_component(script, target_date).main()
+        else:
+            run_script(script, runtime_root, env)
 
     repaired = cached_rows(cache_path, target_date)
     if repaired != EXPECTED_RECEPTORS:
