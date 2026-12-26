@@ -199,7 +199,10 @@ jobs:
           python - <<'PY'
           import json
           import math
+          import sys
           from pathlib import Path
+          sys.path.insert(0, "web_runtime")
+          from repair_history import target_ids
 
           p = Path("web_runtime/site/data/latest.json")
           d = json.loads(p.read_text(encoding="utf-8"))
@@ -208,9 +211,7 @@ jobs:
           assert d["experimental"] is True
           assert d["official_warning_use_allowed"] is False
           assert len(d.get("receptors", [])) == 20
-          ids = {x["properties"]["receptor_id"] for x in json.loads(
-              Path("web_runtime/site/data/receptors.geojson").read_text()
-          )["features"]}
+          ids = target_ids(Path(".web_runtime/runtime/NW_FloodWatch_Definitivo"))
           assert len(ids) == 20 and {r["receptor_id"] for r in d["receptors"]} == ids
           if d.get("scientific_beta_interpretation"):
               assert d.get("model_inference_performed") is True
