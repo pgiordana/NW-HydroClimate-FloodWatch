@@ -22,7 +22,8 @@ permissions:
 
 concurrency:
   group: nw-floodwatch-daily-production
-  cancel-in-progress: true
+  # Never interrupt an in-flight recovery or publication.
+  cancel-in-progress: false
 
 jobs:
   daily-production:
@@ -52,6 +53,7 @@ jobs:
           python -m py_compile \
             web_runtime/run_web_pipeline.py \
             web_runtime/backfill_previous_day.py \
+            web_runtime/repair_history.py \
             web_runtime/patch_site_notice.py \
             web_runtime/cmems_resilient_subset.py \
             web_runtime/patch_cmems_resilience.py
@@ -163,6 +165,7 @@ jobs:
         if: ${{ steps.production_gate.outputs.needs_run == 'true' }}
         run: |
           python -m pip install -r .web_runtime/runtime/NW_FloodWatch_Definitivo/requirements.txt
+          python -m unittest discover -s web_runtime -p test_repair_history.py
 
       - name: Restore antecedent cache
         id: antecedent_cache_restore
@@ -195,6 +198,7 @@ jobs:
         run: |
           python - <<'PY'
           import json
+          import math
           from pathlib import Path
 
           p = Path("web_runtime/site/data/latest.json")
@@ -204,6 +208,17 @@ jobs:
           assert d["experimental"] is True
           assert d["official_warning_use_allowed"] is False
           assert len(d.get("receptors", [])) == 20
+          ids = {x["properties"]["receptor_id"] for x in json.loads(
+              Path("web_runtime/site/data/receptors.geojson").read_text()
+          )["features"]}
+          assert len(ids) == 20 and {r["receptor_id"] for r in d["receptors"]} == ids
+          if d.get("scientific_beta_interpretation"):
+              assert d.get("model_inference_performed") is True
+              for r in d["receptors"]:
+                  for h in (24, 48, 72):
+                      p = r[f"probability_{h}h"]
+                      assert type(p) in (float, int) and math.isfinite(p) and 0 <= p <= 1
+              print("Validated 20 distinct receptors and 60 calibrated probabilities.")
 
           # Each JSON must point to the actual, uniquely versioned PDF for this run.
           pdf_relative = d.get("bulletin_pdf", "")
@@ -262,7 +277,8 @@ jobs:
                       f"expected={expected} | remote={got}",
                       flush=True,
                   )
-                  if got == expected:
+                  # A same-day retry can replace a blocked bulletin with the same run_id.
+                  if got == expected and remote == local:
                       assert remote.get("official_warning_use_allowed") is False
                       assert remote.get("experimental") is True
                       assert remote.get("bulletin_pdf") == local["bulletin_pdf"], "PDF link mismatch"
@@ -278,7 +294,7 @@ jobs:
                           raise RuntimeError("Published PDF SHA256 differs from this run's local PDF")
                       print("CLOUDFLARE PUBLIC DEPLOYMENT PASS | JSON and PDF SHA256 match", flush=True)
                       break
-                  last_error = f"run_id mismatch: expected {expected}, got {got}"
+                  last_error = f"Public payload mismatch: expected {expected}, got {got}"
               except Exception as exc:
                   last_error = f"{type(exc).__name__}: {exc}"
                   print(
