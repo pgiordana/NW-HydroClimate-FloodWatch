@@ -1,50 +1,43 @@
 # NW FloodWatch Cloudflare Scheduler
 
-This Worker is an independent scheduler for the GitHub Actions workflow:
+Cloudflare owns the clock for `pgiordana/NW-HydroClimate-FloodWatch`. The Worker calls
+`nw-floodwatch-daily.yml` on `main` through GitHub's `workflow_dispatch` event.
+Keep the production workflow free of `on.schedule`. GitHub automatically disables
+[scheduled workflows in inactive public repositories after 60 days](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 
-- repository: `pgiordana/NW-HydroClimate-FloodWatch`
-- workflow: `.github/workflows/nw-floodwatch-daily.yml`
-- target branch: `main`
-- intended local schedule: 10:17 and 11:00 Europe/Rome
+## Daily checks
 
-## Why four UTC cron expressions?
+Cloudflare runs the UTC candidates for CET and CEST. The Worker converts each scheduled
+timestamp to Europe/Rome and acts only at the four local times below.
 
-Cloudflare Cron Triggers use UTC. Europe/Rome changes between CET and CEST, so `wrangler.toml` registers both UTC candidates for each desired local time. The Worker converts the trigger timestamp back to `Europe/Rome` and only dispatches when the local time is exactly `10:17` or `11:00`. The other seasonal candidate exits without doing anything.
+| Rome | UTC in winter | UTC in summer |
+| --- | --- | --- |
+| 10:17 | 09:17 | 08:17 |
+| 11:00 | 10:00 | 09:00 |
+| 12:30 | 11:30 | 10:30 |
+| 14:00 | 13:00 | 12:00 |
 
-## Duplicate protection
+During September–December, today's bulletin counts as complete only after scientific
+approval and inference, with three finite probabilities for each of 20 distinct
+basins. An incomplete or blocked result can be retried at the next check. From
+January through August a dated off-season technical bulletin is sufficient.
 
-Before dispatching GitHub, the Worker:
+If the site is unavailable, the Worker still checks GitHub. An active or queued run
+for today suppresses a duplicate launch. A failed GitHub status check stops dispatch.
+Public HTTP requests, including `?check=1`, never launch production.
 
-1. reads `https://nw-floodwatch.pages.dev/data/latest.json` and exits if `issue_date` is already today in Europe/Rome;
-2. checks recent runs of `nw-floodwatch-daily.yml` and exits if one created today is already `queued` or `in_progress`;
-3. otherwise calls GitHub `workflow_dispatch` on `main`.
+## Deployment and recovery
 
-The public-site freshness check is fail-open: if the site cannot be read, production is not suppressed. The GitHub run-state check is authenticated and must succeed before a dispatch is sent.
+Cloudflare Workers Builds tracks `cloudflare-scheduler-v1` from `/cloudflare_scheduler`
+and runs `npx wrangler deploy`. Run `node --test scheduler.test.mjs` before pushing.
+Verify the active version, four triggers and the read-only health endpoint after deployment.
+UTC trigger changes can take up to 15 minutes to propagate.
 
-## Required Cloudflare secret
+The encrypted Worker secret `GITHUB_ACTIONS_TOKEN` must be a valid fine-grained token
+for this repository with Actions read/write and Metadata read. Rotate it in production
+before expiration. Keep the token out of Git and verify `github_auth` via `?check=1`.
 
-Create a Worker secret named:
-
-`GITHUB_ACTIONS_TOKEN`
-
-Use a fine-grained GitHub personal access token scoped only to this repository and with the minimum permission required to run Actions workflows (`Actions: Read and write`; add repository metadata/read access if GitHub requires it). Never store the token in the repository or in `wrangler.toml`.
-
-## Deployment
-
-From the `cloudflare_scheduler` directory, the Worker can be deployed with Wrangler after authenticating to Cloudflare:
-
-```bash
-npx wrangler deploy
-```
-
-Then set the secret interactively:
-
-```bash
-npx wrangler secret put GITHUB_ACTIONS_TOKEN
-```
-
-The same files can also be imported into Cloudflare Workers Builds from the `cloudflare-scheduler-v1` branch, using `cloudflare_scheduler` as the project root.
-
-## Manual HTTP endpoint
-
-A normal HTTP GET to the Worker returns only a health/status JSON. It does not trigger GitHub. Production starts only from scheduled events, so exposing the Worker URL does not create a public manual-trigger endpoint.
+If Cloudflare or its token is unavailable, use GitHub Actions → NW FloodWatch daily
+production → Run workflow → main. First check whether production is already running.
+A manual dispatch requests a full run. Confirm the date, model status and the PDF
+afterwards. Do not infer low risk from missing probabilities.
