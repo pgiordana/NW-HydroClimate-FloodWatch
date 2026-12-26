@@ -1,4 +1,3 @@
-import json
 import tempfile
 import unittest
 from datetime import date
@@ -44,11 +43,13 @@ class HistoryTests(unittest.TestCase):
             dates = history.needed_dates(day)
             path = root / history.CACHE_DIRNAME / history.CACHE_FILENAME
             path.parent.mkdir()
-            geo = root / "nw_hydroclimate_core_release_v1_0/metadata/nw_receptors_final.geojson"
-            geo.parent.mkdir(parents=True)
-            geo.write_text(json.dumps({"features": [
-                {"properties": {"receptor_id": str(i)}} for i in range(20)
-            ]}))
+            registry = root / "nw_hydroclimate_core_release_v1_0/metadata/receptor_static_model_scope_registry_v1_1.csv"
+            registry.parent.mkdir(parents=True)
+            registry.write_text(
+                "receptor_id,supervised_model_scope\nLIG_ENTELLA,STATIC_RECEPTOR_ONLY\n"
+                + "".join(f"{i},IN_PRIMARY_SUPERVISED_MODEL\n" for i in range(20))
+            )
+            self.assertNotIn("LIG_ENTELLA", history.target_ids(root))
             cache = pd.concat([self.rows(d) for d in dates + [day] if d.day not in range(20, 25)])
             cache.to_parquet(path, index=False)
             with patch("builtins.print"), patch.object(history, "rebuild", side_effect=lambda r, d, ids: self.rows(d)) as mock:

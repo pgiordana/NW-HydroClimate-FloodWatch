@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import shutil
 import subprocess
 import sys
@@ -67,15 +66,22 @@ def rebuild(root: Path, day: date, ids: set[str]) -> pd.DataFrame:
         return rows
 
 
+def target_ids(root: Path) -> set[str]:
+    # The map also contains a static-only polygon. Use the signed-off model scope.
+    registry = root / "nw_hydroclimate_core_release_v1_0/metadata/receptor_static_model_scope_registry_v1_1.csv"
+    scope = pd.read_csv(registry)
+    ids = set(scope.loc[scope.supervised_model_scope.eq("IN_PRIMARY_SUPERVISED_MODEL"), "receptor_id"])
+    if len(ids) != EXPECTED_RECEPTORS or scope.receptor_id.duplicated().any():
+        raise ValueError("Invalid reference receptor set")
+    return ids
+
+
 def repair(root: Path, today: date) -> None:
     days = needed_dates(today)
     if not days:
         print("No prior days needed within this season.")
         return
-    geo = root / "nw_hydroclimate_core_release_v1_0/metadata/nw_receptors_final.geojson"
-    ids = {x["properties"]["receptor_id"] for x in json.loads(geo.read_text())["features"]}
-    if len(ids) != EXPECTED_RECEPTORS:
-        raise ValueError("Invalid reference receptor set")
+    ids = target_ids(root)
     path = root / CACHE_DIRNAME / CACHE_FILENAME
     cache = read_cache(path) if path.exists() else pd.DataFrame()
     gaps = [d for d in days if cache.empty or
